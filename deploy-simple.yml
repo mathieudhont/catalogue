@@ -1,0 +1,50 @@
+---
+# TP 4 (version simplifiée) : déployer l'application Catalogue avec Ansible
+# À copier à la racine du dépôt catalogue, puis :
+#   ansible-playbook deploy-simple.yml                    (version lue dans le fichier VERSION)
+#   ansible-playbook deploy-simple.yml -e version=1.0.0   (retour arrière)
+- name: Déployer l'application Catalogue
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    version: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/VERSION') }}"
+
+  tasks:
+    - name: Construire l'image (seulement si elle n'existe pas encore)
+      community.docker.docker_image:
+        name: catalogue
+        tag: "{{ version }}"
+        source: build
+        build:
+          path: "{{ playbook_dir }}"
+          args:
+            VERSION: "{{ version }}"
+
+    - name: Démarrer le conteneur de l'application
+      community.docker.docker_container:
+        name: catalogue-web
+        image: "catalogue:{{ version }}"
+        published_ports:
+          - "5000:5000"
+        env:
+          APP_VERSION: "{{ version }}"
+        restart_policy: unless-stopped
+
+    - name: Attendre que l'application réponde (test de fumée)
+      ansible.builtin.uri:
+        url: http://localhost:5000/health
+      register: sante
+      until: sante.status == 200
+      retries: 15
+      delay: 2
+
+    - name: Vérifier la version réellement déployée
+      ansible.builtin.uri:
+        url: http://localhost:5000/
+      register: accueil
+      failed_when: accueil.json.version != version
+
+    - name: Afficher le résultat
+      ansible.builtin.debug:
+        msg: "Version {{ accueil.json.version }} déployée, application en bonne santé"
